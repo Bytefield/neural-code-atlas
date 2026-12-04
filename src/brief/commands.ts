@@ -2,8 +2,10 @@ import type { Command } from 'commander';
 import * as path from 'path';
 import { resolveVaultRoot } from '../config.js';
 import { clearTask, loadTask, saveTask } from '../task.js';
+import { registerBriefDocumentCommands } from './document-commands.js';
 
 export function registerBriefCommands(program: Command): void {
+  registerBriefDocumentCommands(program);
   const commandName = program.name();
 
   // ─── task ─────────────────────────────────────────────────────────────────────

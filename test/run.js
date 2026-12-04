@@ -4847,6 +4847,7 @@ test('AUDIT-04 nca docs audit detects broken edges (symbol in doc but not in gra
 // ─── Corpus extractor tests ────────────────────────────────────────────────────
 require('./code-index.js')(test, assert);
 require('./atlas-brief.js')(test);
+require('./atlas-brief-documents.js')(test);
 require('./atlas-trace.js')(test, assert);
 require('./corpus.test.js')(test, assert);
 
