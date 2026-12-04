@@ -1,6 +1,7 @@
 import { NcaAskResultClass, NCA_ASK_RESULT_CLASSIFIER_VERSION } from './nca-ask-result-class.js';
 
 export const SCHEMA_VERSION = 'orientation_event_v3' as const;
+// Emitted only when --include-subagents is on; adds parent_session_id. v3 output is untouched.
 export const SCHEMA_VERSION_V4 = 'orientation_event_v4' as const;
 export const EXTRACTOR_VERSION = '0.1.0' as const;
 
@@ -17,6 +18,7 @@ export interface OrientationEvent {
   extractor_version: typeof EXTRACTOR_VERSION;
   source: CorpusSource;
   source_session_id: string;
+  // v4 only: directory name of the parent session (own id for top-level events)
   parent_session_id?: string;
   source_project: string;
   nca_experiment_phase: ExperimentPhase;
@@ -50,8 +52,8 @@ export interface RunOptions {
   dryRun?: boolean;
   forceRewrite?: boolean;
   minEventsThreshold?: number;
-  includeSubagents?: boolean;
   includeWorktrees?: boolean;   // default false = main-only (cwd == projectRoot)
+  includeSubagents?: boolean;   // default false; reads <parentId>/subagents/*.jsonl, emits v4
   metricsHome?: string; // override output dir for tests (~/.nca/metrics/)
   corpusHome?: string;  // override corpus dir for tests (~/.claude/projects/)
 }
@@ -78,6 +80,7 @@ export interface CodexInputReport {
   unterminated_malformed_lines: number;
 }
 
+// Counts only (v4 / --include-subagents). No rates.
 export interface NestedReport {
   nestedSeen: number;       // nested files discovered under <parentId>/subagents/
   nestedIncluded: number;   // nested files whose parent top-level session is eligible
@@ -99,7 +102,7 @@ export interface RunReport {
   subagentReport: SubagentReport;
   cwdFilterMode: CwdFilterMode;
   cwdEventCounts: Record<string, number>;
-  nested?: NestedReport;
+  nested?: NestedReport; // present only with includeSubagents
   codexInput?: CodexInputReport;
   outputPath?: string;
   manifestPath?: string;
@@ -124,7 +127,7 @@ export interface Manifest {
   subagent_report: SubagentReport;
   cwd_filter_mode: CwdFilterMode;
   cwd_event_counts: Record<string, number>;
-  nested_report?: NestedReport;
+  nested_report?: NestedReport; // present only with includeSubagents
   codex_input?: CodexInputReport;
   output_path: string;
   output_sha256: string | null;
