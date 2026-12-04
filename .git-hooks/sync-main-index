@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Usage: bash sync-main-index <Git remote URL> <dedicated cache directory>
+set -euo pipefail
+
+remote=${1:?Provide the Git remote URL}
+cache=${2:?Provide a dedicated cache directory}
+cli=$(cd -- "$(dirname -- "$0")/.." && pwd)/dist/cli.js
+mkdir -p -- "$cache"
+cache=$(realpath -- "$cache")
+exec 9>"$cache/sync.lock"
+flock -n 9 || exit 0
+
+mirror="$cache/mirror.git"
+if [[ ! -d "$mirror" ]]; then
+  git init --bare --quiet "$mirror"
+fi
+git --git-dir="$mirror" fetch --quiet --no-tags "$remote" '+refs/heads/main:refs/heads/main'
+revision=$(git --git-dir="$mirror" rev-parse refs/heads/main)
+current=$(readlink "$cache/current" || true)
+if [[ -n "$current" && -f "$current/.nca/revision" && -f "$current/.nca/nca.db" ]] &&
+   [[ $(cat "$current/.nca/revision") == "$revision" ]]; then
+  exit 0
+fi
+
+snapshot=$(mktemp -d "$cache/snapshot.XXXXXXXX")
+next="$cache/.next-$$"
+trap 'rm -f -- "$next"; if [[ $(readlink "$cache/current" || true) != "$snapshot" ]]; then rm -rf -- "$snapshot"; fi' EXIT
+git --git-dir="$mirror" archive "$revision" | tar -xf - -C "$snapshot"
+NCA_DB_PATH="$snapshot/.nca/nca.db" NCA_REGISTRY_PATH="$snapshot/.nca/registry.json" \
+  node "$cli" scan "$snapshot" --code-only --verbose
+printf '%s\n' "$revision" > "$snapshot/.nca/revision"
+ln -s -- "$snapshot" "$next"
+mv -Tf -- "$next" "$cache/current"
+printf 'NCA main index published at %s\n' "$revision"
+
+# Keep the previous published snapshot for readers that resolved it before the swap.
+for old in "$cache"/snapshot.*; do
+  if [[ -d "$old" && "$old" != "$snapshot" && "$old" != "$current" ]]; then
+    rm -rf -- "$old"
+  fi
+done

@@ -1,10 +1,13 @@
 {
   "name": "@synio-es/neural-code-atlas",
   "version": "1.6.2",
-  "description": "Local semantic index layer for codebases. Structural code intelligence via tree-sitter + SQLite, with MCP server for Claude Code.",
+  "description": "Local structural code indexing, Atlas Brief context tools and Atlas Trace session analysis.",
   "main": "dist/cli.js",
   "bin": {
-    "nca": "dist/cli.js"
+    "nca": "dist/cli.js",
+    "neural-code-atlas": "dist/cli.js",
+    "atlas-brief": "dist/atlas-brief.js",
+    "atlas-trace": "dist/atlas-trace.js"
   },
   "files": [
     "dist/**/*.js",
@@ -29,6 +32,7 @@
     "tree-sitter",
     "mcp",
     "claude",
+    "codex",
     "code-intelligence",
     "typescript",
     "javascript",

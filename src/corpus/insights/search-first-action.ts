@@ -8,7 +8,13 @@ const DIRECT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write']);
 
 export type FirstActionBucket = 'SEARCH' | 'EXEC' | 'DIRECT' | 'OTHER' | 'NONE';
 
-function classifyFirstTool(toolName: string | undefined): FirstActionBucket {
+function classifyFirstTool(event: OrientationEvent | undefined): FirstActionBucket {
+  if (event?.source === 'codex_corpus') {
+    if (event.tool_kind === 'read') return 'SEARCH';
+    if (event.tool_kind === 'shell') return 'EXEC';
+    if (event.tool_kind === 'write') return 'DIRECT';
+  }
+  const toolName = event?.tool_name;
   if (!toolName) return 'NONE';
   if (SEARCH_TOOLS.has(toolName)) return 'SEARCH';
   if (EXEC_TOOLS.has(toolName)) return 'EXEC';
@@ -80,7 +86,7 @@ export function computeSearchFirstActionRate(events: OrientationEvent[]): Search
       const firstTool = toolEvents.find(t =>
         t.timestamp >= startTs && (endTs === null || t.timestamp < endTs),
       );
-      const bucket = classifyFirstTool(firstTool?.tool_name);
+      const bucket = classifyFirstTool(firstTool);
       buckets[bucket]++;
       if (bucket === 'SEARCH' && searchSessionIds.size < 5) searchSessionIds.add(sessionId);
     }

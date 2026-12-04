@@ -1,13 +1,15 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { OrientationEvent } from '../types.js';
+import { OrientationEvent, type CorpusSource } from '../types.js';
 import { resolveOutputPath, resolveManifestPath, resolveMetricsDir } from '../writer.js';
+import { assertCorpusSource } from '../source.js';
 
-export function resolveInsightsDir(project: string, metricsHome?: string): string {
-  return path.join(resolveMetricsDir(project, metricsHome), 'insights');
+export function resolveInsightsDir(project: string, metricsHome?: string, source?: CorpusSource): string {
+  return path.join(resolveMetricsDir(project, metricsHome, source), 'insights');
 }
 
 export interface InsightsSourceManifest {
+  source?: string;
   schema_version: string;
   cwd_filter_mode?: string;
   sessions_included?: number;
@@ -31,11 +33,11 @@ export interface LoadedInsightsCorpus {
  * rules to insufficient_evidence when a field they need (e.g. result_class) is
  * simply absent, never erroring on the schema_version value itself.
  */
-export function loadEventsForInsights(project: string, metricsHome?: string, inputPath?: string): LoadedInsightsCorpus {
-  const jsonlPath = inputPath ?? resolveOutputPath(project, metricsHome);
+export function loadEventsForInsights(project: string, metricsHome?: string, inputPath?: string, source?: CorpusSource): LoadedInsightsCorpus {
+  const jsonlPath = inputPath ?? resolveOutputPath(project, metricsHome, source);
   const manifestPath = inputPath
     ? inputPath.replace(/\.jsonl$/, '.manifest.json')
-    : resolveManifestPath(project, metricsHome);
+    : resolveManifestPath(project, metricsHome, source);
 
   if (!fs.existsSync(jsonlPath)) {
     throw new Error(
@@ -60,5 +62,6 @@ export function loadEventsForInsights(project: string, metricsHome?: string, inp
     }
   }
 
+  assertCorpusSource(source, manifest.source, events, manifest.schema_version);
   return { events, jsonlPath, manifestPath, manifest };
 }
