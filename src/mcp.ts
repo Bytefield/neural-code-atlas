@@ -10,18 +10,34 @@
  *   3. <cwd>/.nca/nca.db autodetect
  */
 
+import { execFileSync } from 'child_process';
+import * as fs from 'fs';
 import * as path from 'path';
 import * as readline from 'readline';
-import type { Storage } from './storage.js';
+import { Storage } from './storage.js';
 import { resolveAndGetStorage, closeAll, rootFromDbPath } from './db-cache.js';
 import { listProjects } from './registry.js';
 import { ContextExpander } from './context.js';
 import { FlowDetector } from './flow.js';
 import { Evolver } from './evolve.js';
+import { refreshCodeIndex, searchCode } from './code-index.js';
 
 const PROTOCOL_VERSION = '2024-11-05';
 const { version: PKG_VERSION } = require('../package.json') as { version: string };
 const SERVER_INFO = { name: 'nca', version: PKG_VERSION };
+const freshCode = process.argv.includes('--fresh-code');
+const freshCodeTool = {
+  name: 'find_code',
+  description: 'Refresh the index for the current Git worktree and return compact source locations. Use before broad source search. Verify hits against source and use rg on misses or errors.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      worktree: { type: 'string', description: 'Absolute path to the Git worktree you are working in.' },
+      query: { type: 'string', description: 'Symbol name or file path fragment.' },
+    },
+    required: ['worktree', 'query'],
+  },
+};
 
 const PROJECT_PARAM = {
   project: {
@@ -124,7 +140,51 @@ function handleInitialize(id: number | string | null): void {
 }
 
 function handleToolsList(id: number | string | null): void {
-  respond(id, { tools: TOOLS });
+  respond(id, { tools: freshCode ? [freshCodeTool] : TOOLS });
+}
+
+function nativePath(input: string): string {
+  if (process.platform === 'linux' && /^[a-zA-Z]:[\\/]/.test(input)) {
+    return execFileSync('wslpath', ['-a', input], { encoding: 'utf8' }).trim();
+  }
+  return input;
+}
+
+function findFreshCode(id: number | string | null, args: Record<string, unknown>): void {
+  const worktree = nativePath(String(args.worktree ?? ''));
+  const query = String(args.query ?? '').trim();
+  if (!path.isAbsolute(worktree) || !query) throw new Error('Provide an absolute worktree path and a symbol or path query.');
+  const root = fs.realpathSync(worktree);
+  const marker = path.join(root, '.git');
+  if (!fs.existsSync(marker)) throw new Error('Use the root of the current Git worktree.');
+  const allowedRemote = process.env.NCA_FRESH_REMOTE;
+  if (allowedRemote) {
+    const metadata = fs.statSync(marker).isDirectory() ? marker : path.resolve(root, nativePath(
+      fs.readFileSync(marker, 'utf8').trim().replace(/^gitdir: /, ''),
+    ));
+    const commonFile = path.join(metadata, 'commondir');
+    const common = fs.existsSync(commonFile)
+      ? path.resolve(metadata, nativePath(fs.readFileSync(commonFile, 'utf8').trim()))
+      : metadata;
+    const origin = execFileSync('git', ['config', '--file', path.join(common, 'config'), '--get', 'remote.origin.url'], {
+      encoding: 'utf8',
+    }).trim();
+    if (origin !== allowedRemote) throw new Error('This MCP server is configured for a different Git remote.');
+  }
+  const storage = new Storage(path.join(root, '.nca', 'codex.db'));
+  try {
+    const result = storage.db.transaction(() => {
+      refreshCodeIndex(storage, root);
+      const nodes = searchCode(storage, query, true);
+      return {
+        nodes: nodes.map(({ name, file, line }) => ({ name, file: path.relative(root, file).split(path.sep).join('/'), line })),
+        skippedFiles: storage.getUnindexedFiles().length,
+      };
+    }).immediate();
+    respond(id, toolText(JSON.stringify(result)));
+  } finally {
+    storage.close();
+  }
 }
 
 // ─── Per-tool handlers ────────────────────────────────────────────────────────
@@ -264,6 +324,14 @@ const STORAGE_HANDLERS: Record<StorageToolName, StorageHandler> = {
 
 function handleToolCall(id: number | string | null, name: string, args: Record<string, unknown>): void {
   try {
+    if (freshCode) {
+      if (name !== freshCodeTool.name) {
+        respondError(id, -32601, `Unknown tool: ${name}`);
+        return;
+      }
+      findFreshCode(id, args);
+      return;
+    }
     const ts = Date.now();
 
     if (name === 'nca_projects') {

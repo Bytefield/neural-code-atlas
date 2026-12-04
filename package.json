@@ -4,7 +4,10 @@
   "description": "Local semantic index layer for codebases. Structural code intelligence via tree-sitter + SQLite, with MCP server for Claude Code.",
   "main": "dist/cli.js",
   "bin": {
-    "nca": "dist/cli.js"
+    "nca": "dist/cli.js",
+    "neural-code-atlas": "dist/cli.js",
+    "atlas-brief": "dist/atlas-brief.js",
+    "atlas-trace": "dist/atlas-trace.js"
   },
   "files": [
     "dist/**/*.js",

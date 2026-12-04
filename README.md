@@ -1,82 +1,75 @@
-# Neural Code Atlas (NCA)
+# Neural Code Atlas and Atlas tools
 
-> Measures how AI coding agents actually behave in your codebase and turns that into
-> decisions you can defend — including the decision to build nothing. Underneath it: a
-> local structural index of your code (tree-sitter + SQLite), exposed via CLI and MCP.
+Neural Code Atlas is the local structural code index, built with Tree-sitter and
+SQLite and available through the CLI and MCP. Atlas Brief assembles task context.
+Atlas Trace analyzes recorded coding-agent sessions. All three are maintained in
+this repository.
 
-Local-first. No cloud, no embeddings, no LLM calls. Everything runs on your machine and
-stays there.
-
-## What it does today
-
-Two layers, one CLI.
-
-### 1. Behavioural instrument — `nca corpus` *(new in 1.6)*
-
-Reads your Claude Code session logs and keeps only their *shape*: file paths, tool names,
-timestamps, session ids, counts. Never prompts, never code, never tool output. From that it
-answers, with frozen heuristics and no LLM:
-
-- Where does the agent repeatedly orient? What does it reread across sessions?
-- What kind of work consumes orientation — implementation, diagnosis, search, shell?
-- Which tools are actually in use, and are they helping? (NCA's own `nca_ask` included.)
-- What should change — and what should **not** be built?
-
-Each answer is a recommendation object (`dont_build` / `do` / `fix` / `no_intervention` /
-`insufficient_evidence`) with its evidence, its rule and threshold, a categorical confidence
-(`EVIDENCE_STRONG` … `INSUFFICIENT`, never a percentage), and the metric to remeasure.
-Markdown is just the renderer.
+## Code navigation with NCA
 
 ```bash
-nca corpus extract --project myapp --project-root /path/to/myapp --phase baseline --dry-run
-nca corpus extract --project myapp --project-root /path/to/myapp --phase baseline
-nca corpus orientation --project myapp --phase baseline
-nca corpus insights --project myapp
-# → ~/.nca/metrics/myapp/insights/   (never inside your repo)
+nca scan . --code-only
+nca ask handleRequest --code-only
+nca watch . --code-only
 ```
 
-On the one real corpus it has been validated against (93 sessions), it reproduced three
-decisions that had previously taken hours of manual analysis — two "don't build this" and
-one "fix this first" — purely from the events. That is the whole claim so far. Whether it
-generalizes to codebases and people it has never seen is the next test, not a done deal.
+Code-only scanning skips Markdown indexing and generated skill updates. Code-only
+lookup returns matching source locations with one-based lines, without graph
+expansion or usage tracking. Verify matches against the source and use `rg` for
+misses and skipped files.
 
-### 2. Structural index — `nca scan` and friends
+The shared code API in `src/code-index.ts` owns incremental refresh and compact
+lookup. Code-only CLI scan and lookup and the fresh MCP tool use this API. Each
+worktree has its own index. Refresh failures roll back partial index writes.
+Fresh lookups verify file hashes even when timestamps match. Unchanged hashes
+skip parsing.
 
-A persistent SQLite graph of functions, arrows, methods and classes plus your Markdown docs,
-with graph analytics computed on every scan (Louvain communities, PageRank, betweenness,
-god nodes).
+For Codex, start `nca mcp --fresh-code`. Its `find_code` tool accepts the
+absolute current worktree root and a symbol or path query. Each lookup refreshes
+that worktree's `.nca/codex.db` before returning relative source paths. Existing
+`.nca/nca.db` data remains available through the legacy commands.
+
+For a separate remote-main snapshot, run `bash .git-hooks/sync-main-index` with
+the remote URL and a dedicated cache directory. It publishes `current` after
+successfully indexing a changed commit. Schedule the script locally to follow
+remote merges. The indexed revision is in `current/.nca/revision`.
+
+## Atlas Brief
 
 ```bash
-nca scan .                     # build/update the index; writes .nca/SKILL.md
-nca ask handleRequest          # exact-name lookup; module, PageRank rank, god-node flag
-nca flow handleRequest         # execution path from an entry point
-nca impact                     # callers, docs, security and silent-fallback risk per changed symbol
-nca evolve                     # architectural warnings: complexity, cycles, deep chains, god nodes
+atlas-brief task "Review booking availability"
+atlas-brief brief --light --json
 ```
 
-`nca_ask` is **exact-name retrieval** over indexed nodes. It is not semantic search and does
-not answer natural-language questions; on no match it says so explicitly and returns no
-graph content. `nca impact` is the more useful entry point for "what does this change touch".
+Brief's command registration is shared with `nca task` and `nca brief`.
+Its compiler gets code symbols through NCA's API and document data through its
+own adapter. Task files, note tables and document-to-code links retain their
+existing locations. Legacy Brief JSON retains zero-based lines for compatibility.
 
-## Where it is going
+Document scanning and related-document commands remain available as
+`nca vault`, `nca related` and `nca docs audit`. Moving those commands and
+migrating document storage are follow-up work.
 
-NCA's roadmap is gated on evidence, not dates. Each step only starts once the previous one
-has produced measurable results:
+## Atlas Trace
 
-1. **Decision ledger** — every recommendation → decision → outcome, so confidence can be
-   calibrated against what actually happened.
-2. **Treatment loop** — before/after measurement of an intervention (e.g. a context change)
-   on the same codebase, per lane, with effect sizes and *n*. Quasi-experiment, not A/B, and
-   labelled as such.
-3. **Generalization** — other repos, then a corpus from someone who isn't the author. This is
-   the test of whether NCA discovers knowledge or reconstructs one person's habits.
-4. **Machine-readable judgment** — recommendation objects via `--format json`; proposed
-   context changes as diffs a human accepts. NCA never edits your files on its own.
-5. **Advisory preflight** — before a task, what to read first, what it touches, what prior
-   evidence says. Read-only. Must be able to answer *no policy applies*.
+```bash
+atlas-trace extract --project myapp --project-root /path/to/myapp --phase baseline
+atlas-trace orientation --project myapp --phase baseline
+atlas-trace insights --project myapp
+```
 
-Anything beyond that — agents specialised per task class, orchestration — is explicitly not
-scheduled. If the evidence never justifies it, it never gets built.
+Trace shares command registration with `nca corpus`. It reads recorded
+Claude Code sessions and derived events, and works independently of the code
+index. Output formats, heuristics and the existing metrics directory are
+preserved. Codex transcript ingestion is future work.
+
+The insights engine has been validated against one real corpus of 93 sessions,
+where it reproduced three previously derived decisions. Cross-user and
+cross-codebase validation is pending. Recommendations retain their evidence,
+rule thresholds and categorical confidence in the output.
+
+The older AIR approval and intent record remains available through
+`nca impact --air`. Its relationship to Trace is an open product decision.
 
 ## Install
 

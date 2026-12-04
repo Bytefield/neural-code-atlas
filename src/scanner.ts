@@ -58,7 +58,7 @@ export class Scanner {
     this.parser = new NCAParser();
   }
 
-  scan(rootPath: string): ScanResult {
+  scan(rootPath: string, options: { verifyContent?: boolean } = {}): ScanResult {
     const start = Date.now();
     const result: ScanResult = { scanned: 0, skipped: 0, parsed: 0, errors: 0, durationMs: 0 };
 
@@ -88,7 +88,7 @@ export class Scanner {
         const record = fullReparse ? null : this.storage.getFileRecord(filePath);
 
         // Check if file changed
-        if (record && record.mtime === mtime) {
+        if (record && record.mtime === mtime && !options.verifyContent) {
           result.skipped++;
           continue;
         }
@@ -98,7 +98,7 @@ export class Scanner {
 
         if (record && record.sha256 === sha256) {
           // mtime changed but content same — update mtime only
-          this.storage.upsertFileRecord(filePath, mtime, sha256);
+          if (record.mtime !== mtime) this.storage.upsertFileRecord(filePath, mtime, sha256);
           result.skipped++;
           continue;
         }
@@ -169,7 +169,7 @@ export class Scanner {
   /**
    * Process a single file — used by the watch command to avoid full directory walks.
    */
-  scanFile(filePath: string, rootPath: string): ScanResult {
+  scanFile(filePath: string, rootPath: string, options: { verifyContent?: boolean } = {}): ScanResult {
     const start = Date.now();
     const result: ScanResult = { scanned: 1, skipped: 0, parsed: 0, errors: 0, durationMs: 0 };
 
@@ -204,7 +204,7 @@ export class Scanner {
       const forceReparse = this.storage.getParserVersion() !== PARSER_VERSION;
       const record = forceReparse ? null : this.storage.getFileRecord(filePath);
 
-      if (record && record.mtime === mtime) {
+      if (record && record.mtime === mtime && !options.verifyContent) {
         result.skipped++;
         result.durationMs = Date.now() - start;
         return result;
@@ -214,7 +214,7 @@ export class Scanner {
       const sha256 = hashContent(content);
 
       if (record && record.sha256 === sha256) {
-        this.storage.upsertFileRecord(filePath, mtime, sha256);
+        if (record.mtime !== mtime) this.storage.upsertFileRecord(filePath, mtime, sha256);
         result.skipped++;
         result.durationMs = Date.now() - start;
         return result;

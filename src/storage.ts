@@ -266,7 +266,7 @@ export class Storage {
   searchByPath(query: string): NCNode[] {
     const term = `%${query.toLowerCase().replace(/\\/g, '/')}%`;
     const rows = this.db.prepare(
-      `SELECT * FROM nodes WHERE LOWER(file) LIKE ? ORDER BY complexity DESC, id DESC LIMIT 20`
+      `SELECT * FROM nodes WHERE LOWER(REPLACE(file, char(92), '/')) LIKE ? ORDER BY complexity DESC, id DESC LIMIT 20`
     ).all(term) as any[];
     return rows.map(r => this.rowToNode(r));
   }

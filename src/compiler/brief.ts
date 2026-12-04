@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { Storage, resolveDbPath } from '../storage.js';
+import { openBriefData, openBriefVault } from '../brief/data.js';
 import type { CurrentTask } from '../task.js';
 
 // ─── stop words ──────────────────────────────────────────────────────────────
@@ -114,9 +114,7 @@ export function generateBrief(opts: {
   // Step 1: extract search terms
   const terms = extractTerms(task.description);
 
-  // Open repo DB
-  const dbPath = resolveDbPath(repoRoot);
-  const storage = new Storage(dbPath);
+  const data = openBriefData(repoRoot);
 
   let symbols: BriefSymbol[] = [];
   let docs: BriefDoc[] = [];
@@ -128,34 +126,25 @@ export function generateBrief(opts: {
     const candidateSymbols: BriefSymbol[] = [];
 
     for (const term of terms) {
-      const nodes = storage.search(term);
-      for (const n of nodes) {
-        if (seenNames.has(n.name)) continue;
-        seenNames.add(n.name);
-        candidateSymbols.push({
-          name: n.name,
-          file: n.file,
-          type: n.type,
-          line: n.line,
-        });
+      for (const symbol of data.searchSymbols(term)) {
+        if (seenNames.has(symbol.name)) continue;
+        seenNames.add(symbol.name);
+        candidateSymbols.push(symbol);
       }
       if (candidateSymbols.length >= 6) break;
     }
 
-    // Sort by complexity descending as a PageRank proxy (simpler, no graph build)
-    // and take top 3
     symbols = candidateSymbols.slice(0, 3);
 
     // Step 3: search docs in vault (if vaultRoot available)
     if (vaultRoot) {
-      const vaultDbPath = resolveDbPath(vaultRoot);
-      let vaultStorage: Storage | null = null;
+      let vault: ReturnType<typeof openBriefVault> | undefined;
       try {
-        vaultStorage = new Storage(vaultDbPath);
+        vault = openBriefVault(vaultRoot);
         const seenDocIds = new Set<string>();
 
         for (const term of terms) {
-          const results = vaultStorage.vaultSearch(term, {}, 5);
+          const results = vault.search(term, 5);
           for (const r of results) {
             // EXCLUDE docs with status 'obsoleto'
             if (r.status === 'obsoleto') continue;
@@ -171,14 +160,13 @@ export function generateBrief(opts: {
 
         docs = docs.slice(0, 2);
 
-        // Step 4: gotcha via doc_code_edges
+        // Step 4: find a gotcha among documents linked to matching symbols.
         if (symbols.length > 0) {
           const seenGotchaIds = new Set(seenDocIds);
           for (const sym of symbols) {
-            const symDocs = storage.getDocsBySymbol(sym.name);
+            const symDocs = data.findLinkedDocs(sym.name);
             for (const sd of symDocs) {
-              // Check status via vaultGet
-              const noteDetail = vaultStorage.vaultGet(sd.file);
+              const noteDetail = vault.get(sd.file);
               if (!noteDetail) continue;
               if (noteDetail.status === 'obsoleto') continue;
               if (seenGotchaIds.has(noteDetail.id)) continue;
@@ -195,11 +183,11 @@ export function generateBrief(opts: {
       } catch {
         // vault DB not available — skip silently
       } finally {
-        vaultStorage?.close();
+        vault?.close();
       }
     }
   } finally {
-    storage.close();
+    data.close();
   }
 
   // Step 5: compose and verify budget

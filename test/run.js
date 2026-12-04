@@ -4,7 +4,7 @@
  * Tests: AC1 scan, AC2 ask, AC3 cache, AC4 flow, AC5 MCP, AC6 evolve
  */
 
-const { execSync, spawn } = require('child_process');
+const { execSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -64,14 +64,34 @@ test('AC1 scan indexes fixture files', () => {
   assert(nodesMatch && parseInt(nodesMatch[1]) > 0, 'Expected at least 1 node indexed');
 });
 
-// AC3: cache hit
-test('AC3 cache hit re-scan is fast', () => {
-  const start = Date.now();
-  const out = run(`scan ${FIXTURES}`);
-  const duration = Date.now() - start;
-  assert(duration < 1000, `Cache hit scan took ${duration}ms, expected < 1000ms`);
-  assert(out.includes('NCA|scan_complete'), 'Expected scan_complete on cache hit');
+test('code-only scan and lookup skip document indexing and generated skills', () => {
+  const project = fs.mkdtempSync(path.join(tmpDir, 'code-only-'));
+  const db = path.join(project, '.nca', 'nca.db');
+  const originalDb = process.env.NCA_DB_PATH;
+  process.env.NCA_DB_PATH = db;
+  try {
+    fs.writeFileSync(path.join(project, 'index.ts'), 'export function lookupTarget() { return 1; }\n');
+    fs.writeFileSync(path.join(project, 'README.md'), '# lookupTarget\n\nMarkdown-only text.\n');
+    assert(run(`scan "${project}" --code-only`).includes('notes:0'), 'Indexed Markdown in code-only mode');
+    const skill = path.join(project, '.nca', 'SKILL.md');
+    assert(!fs.existsSync(skill), 'Generated a skill in code-only mode');
+    const lookup = JSON.parse(run(`ask lookupTarget --code-only --json -p "${project}"`));
+    assert(lookup.nodes.length === 1 && lookup.nodes[0].name === 'lookupTarget' && lookup.nodes[0].line === 1,
+      'Expected one source location with a one-based line number');
+
+    run(`scan "${project}"`);
+    assert(fs.existsSync(skill), 'Regular scan did not generate a skill');
+    const ordinary = JSON.parse(run(`ask lookupTarget --json -p "${project}"`));
+    const codeOnly = JSON.parse(run(`ask lookupTarget --json --code-only -p "${project}"`));
+    assert(ordinary.notes?.length > 0, 'Regular lookup missed the indexed note');
+    assert(!codeOnly.notes?.length, 'Code-only lookup returned an existing note');
+  } finally {
+    process.env.NCA_DB_PATH = originalDb;
+  }
 });
+
+// AC3: verify cache reuse and changed-source invalidation.
+require('./ac3-cache.js')(test, assert);
 
 // AC2: ask returns nodes
 test('AC2 ask returns nodes for known query', () => {
@@ -4112,59 +4132,6 @@ test('AUDIT-04 nca docs audit detects broken edges (symbol in doc but not in gra
   }
 });
 
-// AC5: MCP server — tools/list + nca_ask + nca_insights in a single spawn
-// Timing on Windows: 500ms init delay + 3s response window + 1s graceful drain.
-// Results timer (below) fires at 4500ms, after all three phases complete.
-let mcpTestError = null;
-let mcpTestDone = false;
-
-{
-  const MCP = path.join(ROOT, 'dist', 'mcp.js');
-  const child = spawn('node', [MCP], {
-    env: { ...process.env, NCA_DB_PATH: dbPath },
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-
-  let mcpOutput = '';
-  child.stdout.on('data', (d) => { mcpOutput += d.toString(); });
-
-  // Wait 500ms for MCP server to initialise on Windows before sending requests
-  setTimeout(() => {
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n');
-    child.stdin.write(JSON.stringify({
-      jsonrpc: '2.0', id: 2, method: 'tools/call',
-      params: { name: 'nca_insights', arguments: {} },
-    }) + '\n');
-  }, 500);
-
-  // Evaluate at T=3000ms (500ms init + up to 2.5s for responses to arrive)
-  setTimeout(() => {
-    // Graceful shutdown: signal EOF so the server exits cleanly; force kill after 1s
-    child.stdin.end();
-    setTimeout(() => { if (!child.killed) child.kill(); }, 1000);
-
-    try {
-      const lines = mcpOutput.trim().split('\n').filter(Boolean);
-      assert(lines.length >= 2, `Expected ≥2 MCP response lines, got ${lines.length}:\n${mcpOutput.slice(0, 300)}`);
-
-      const listResp = JSON.parse(lines[0]);
-      const toolNames = listResp.result?.tools?.map((t) => t.name) ?? [];
-      assert(toolNames.includes('nca_ask'), 'Expected nca_ask tool');
-      assert(toolNames.includes('nca_flow'), 'Expected nca_flow tool');
-      assert(toolNames.includes('nca_status'), 'Expected nca_status tool');
-      assert(toolNames.includes('nca_evolve'), 'Expected nca_evolve tool');
-      assert(toolNames.includes('nca_insights'), 'Expected nca_insights tool');
-
-      const insightsResp = JSON.parse(lines[1]);
-      assert(insightsResp.result?.content?.[0]?.text?.includes('NCA|insights'),
-        `Expected NCA|insights in response, got: ${JSON.stringify(insightsResp).slice(0, 200)}`);
-    } catch (err) {
-      mcpTestError = err;
-    }
-    mcpTestDone = true;
-  }, 3000);
-}
-
 // ─── TASK tests ───────────────────────────────────────────────────────────────
 
 {
@@ -4878,6 +4845,9 @@ let mcpTestDone = false;
 }
 
 // ─── Corpus extractor tests ────────────────────────────────────────────────────
+require('./code-index.js')(test, assert);
+require('./atlas-brief.js')(test);
+require('./atlas-trace.js')(test, assert);
 require('./corpus.test.js')(test, assert);
 
 // ─── Corpus insights engine tests ──────────────────────────────────────────────
@@ -4886,24 +4856,32 @@ require('./insights.test.js')(test, assert);
 // ─── Corpus insights regression fixtures (Phase B exit gate) ──────────────────
 require('./insights-regression.test.js')(test, assert);
 
-// Results — wait for MCP async test (3000ms timeout above + 500ms init + 1000ms drain window)
-setTimeout(() => {
-  // Flush MCP test result into the pass/fail counters
-  const mcpName = 'AC5 MCP server (tools/list + nca_insights)';
-  if (mcpTestDone) {
-    if (mcpTestError) {
-      console.log(`  FAIL  ${mcpName}`);
-      console.log(`        ${mcpTestError.message}`);
-      failed++;
-    } else {
-      console.log(`  PASS  ${mcpName}`);
-      passed++;
+// Run asynchronous protocol checks after the synchronous tests release the event loop.
+async function finish() {
+  const name = 'AC5 MCP initializes, lists tools, queries code and returns insights';
+  try {
+    const mcpDbPath = path.join(tmpDir, 'mcp-roundtrip.db');
+    const storage = new StorageClass(mcpDbPath);
+    try {
+      const { Scanner } = require(path.join(ROOT, 'dist', 'scanner.js'));
+      const scan = new Scanner(storage).scan(FIXTURES);
+      assert(scan.errors === 0, 'MCP fixture scan reported errors');
+    } finally {
+      storage.close();
     }
-  } else {
-    console.log(`  FAIL  ${mcpName} (timeout)`);
+    await require('./mcp-roundtrip.js')({ mcp: path.join(ROOT, 'dist', 'mcp.js'), dbPath: mcpDbPath });
+    console.log(`  PASS  ${name}`);
+    passed++;
+  } catch (error) {
+    console.log(`  FAIL  ${name}`);
+    console.log(`        ${error.message}`);
     failed++;
   }
 
   console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);
-  process.exit(failed > 0 ? 1 : 0);
-}, 4500);
+  process.exitCode = failed > 0 ? 1 : 0;
+}
+finish().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
