@@ -4850,6 +4850,8 @@ require('./atlas-brief.js')(test);
 require('./atlas-brief-documents.js')(test);
 require('./atlas-trace.js')(test, assert);
 require('./corpus.test.js')(test, assert);
+require('./codex-corpus.test.js')(test, assert);
+require('./trace-source.test.js')(test, assert);
 
 // ─── Corpus insights engine tests ──────────────────────────────────────────────
 require('./insights.test.js')(test, assert);

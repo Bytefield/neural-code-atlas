@@ -1,13 +1,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { OrientationEvent, SCHEMA_VERSION } from './types.js';
+import { OrientationEvent, SCHEMA_VERSION, type CorpusSource } from './types.js';
 import { resolveOutputPath, resolveManifestPath } from './writer.js';
+import { isReadEvent, isWriteEvent, isShellEvent } from './tool-kind.js';
+import { assertCorpusSource } from './source.js';
 
 // ─── Tool classification ──────────────────────────────────────────────────────
 
-const WRITE_TOOLS = new Set(['Edit', 'MultiEdit', 'Write']);
-const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS']);
-const BASH_TOOL = 'Bash';
 const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
 
 // v1 decision, not a universal truth — see report output for the value actually used.
@@ -102,6 +101,7 @@ export interface AnalyzerOptions {
   inputPath?: string;
   metricsHome?: string;
   diagnosticThreshold?: number;
+  source?: CorpusSource;
 }
 
 // ─── Statistics helpers ───────────────────────────────────────────────────────
@@ -154,7 +154,7 @@ export function analyzeEvents(events: OrientationEvent[]): {
     let firstWriteIdx = -1;
     for (let i = 0; i < sorted.length; i++) {
       const ev = sorted[i];
-      if (ev.event_type === 'post_tool_use' && ev.tool_name && WRITE_TOOLS.has(ev.tool_name)) {
+      if (ev.event_type === 'post_tool_use' && isWriteEvent(ev)) {
         firstWriteIdx = i;
         break;
       }
@@ -169,7 +169,7 @@ export function analyzeEvents(events: OrientationEvent[]): {
       .filter(e => e.event_type === 'post_tool_use');
 
     const pre_edit_read_tools_count = preEditTools.filter(
-      e => e.tool_name !== undefined && e.tool_name !== null && READ_TOOLS.has(e.tool_name),
+      isReadEvent,
     ).length;
     const pre_edit_all_tools_count = preEditTools.length;
 
@@ -187,9 +187,9 @@ export function analyzeEvents(events: OrientationEvent[]): {
     }
     const total_tools_count = allTools.length;
     const read_tools_count = allTools.filter(
-      e => e.tool_name !== undefined && e.tool_name !== null && READ_TOOLS.has(e.tool_name),
+      isReadEvent,
     ).length;
-    const bash_tools_count = tool_counts[BASH_TOOL] ?? 0;
+    const bash_tools_count = allTools.filter(isShellEvent).length;
     const structured_output_count = tool_counts[STRUCTURED_OUTPUT_TOOL] ?? 0;
     const lastEventTs = sorted.length > 0 ? sorted[sorted.length - 1].timestamp : null;
     const session_duration_ms =
@@ -392,6 +392,7 @@ function readEventsFromFile(jsonlPath: string): OrientationEvent[] {
 }
 
 interface ManifestFields {
+  source?: string;
   schema_version: string;
   extractor_version: string;
   phase: string;
@@ -407,13 +408,13 @@ function readManifest(manifestPath: string): ManifestFields {
 // ─── Main entry point ─────────────────────────────────────────────────────────
 
 export function analyze(opts: AnalyzerOptions): AnalysisReport {
-  const { project, phase, inputPath, metricsHome } = opts;
+  const { project, phase, inputPath, metricsHome, source } = opts;
   const diagnosticThreshold = opts.diagnosticThreshold ?? DEFAULT_DIAGNOSTIC_THRESHOLD;
 
-  const jsonlPath = inputPath ?? resolveOutputPath(project, metricsHome);
+  const jsonlPath = inputPath ?? resolveOutputPath(project, metricsHome, source);
   const manifestPath = inputPath
     ? inputPath.replace(/\.jsonl$/, '.manifest.json')
-    : resolveManifestPath(project, metricsHome);
+    : resolveManifestPath(project, metricsHome, source);
 
   if (!fs.existsSync(jsonlPath)) {
     throw new Error(
@@ -437,6 +438,7 @@ export function analyze(opts: AnalyzerOptions): AnalysisReport {
   }
 
   const rawEvents = readEventsFromFile(jsonlPath);
+  assertCorpusSource(source, manifest.source, rawEvents, manifest.schema_version);
   if (rawEvents.length === 0) {
     throw new Error(`No events found in: ${jsonlPath}`);
   }

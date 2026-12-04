@@ -2,21 +2,22 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
-import { OrientationEvent, Manifest, SCHEMA_VERSION, EXTRACTOR_VERSION } from './types.js';
+import { OrientationEvent, Manifest, SCHEMA_VERSION, SCHEMA_VERSION_V4, EXTRACTOR_VERSION, CorpusSource } from './types.js';
 
 // ─── Path resolution ──────────────────────────────────────────────────────────
 
-export function resolveMetricsDir(projectName: string, metricsHome?: string): string {
+export function resolveMetricsDir(projectName: string, metricsHome?: string, source?: CorpusSource): string {
   const home = metricsHome ?? os.homedir();
-  return path.join(home, '.nca', 'metrics', projectName);
+  const projectDir = path.join(home, '.nca', 'metrics', projectName);
+  return source === 'codex_corpus' ? path.join(projectDir, 'codex') : projectDir;
 }
 
-export function resolveOutputPath(projectName: string, metricsHome?: string): string {
-  return path.join(resolveMetricsDir(projectName, metricsHome), 'orientation-events.jsonl');
+export function resolveOutputPath(projectName: string, metricsHome?: string, source?: CorpusSource): string {
+  return path.join(resolveMetricsDir(projectName, metricsHome, source), 'orientation-events.jsonl');
 }
 
-export function resolveManifestPath(projectName: string, metricsHome?: string): string {
-  return path.join(resolveMetricsDir(projectName, metricsHome), 'orientation-events.manifest.json');
+export function resolveManifestPath(projectName: string, metricsHome?: string, source?: CorpusSource): string {
+  return path.join(resolveMetricsDir(projectName, metricsHome, source), 'orientation-events.manifest.json');
 }
 
 // ─── Version compatibility check ─────────────────────────────────────────────
@@ -27,7 +28,8 @@ export interface VersionCheck {
   foundExtractorVersion?: string;
 }
 
-export function checkExistingVersion(outputPath: string): VersionCheck {
+export function checkExistingVersion(outputPath: string, includeSubagents = false, source?: CorpusSource): VersionCheck {
+  const expectedSchema = includeSubagents ? SCHEMA_VERSION_V4 : SCHEMA_VERSION;
   if (!fs.existsSync(outputPath)) return { compatible: true };
 
   try {
@@ -36,7 +38,9 @@ export function checkExistingVersion(outputPath: string): VersionCheck {
     if (!firstLine) return { compatible: true };
     const event = JSON.parse(firstLine) as Partial<OrientationEvent>;
     return {
-      compatible: event.schema_version === SCHEMA_VERSION && event.extractor_version === EXTRACTOR_VERSION,
+      compatible: event.schema_version === expectedSchema &&
+        event.extractor_version === EXTRACTOR_VERSION &&
+        (source === undefined || event.source === source),
       foundSchemaVersion: event.schema_version,
       foundExtractorVersion: event.extractor_version,
     };
@@ -56,12 +60,13 @@ export function writeOutput(
   manifest: Manifest,
   projectName: string,
   metricsHome?: string,
+  source?: CorpusSource,
 ): { outputPath: string; manifestPath: string; outputSha256: string } {
-  const outDir = resolveMetricsDir(projectName, metricsHome);
+  const outDir = resolveMetricsDir(projectName, metricsHome, source);
   fs.mkdirSync(outDir, { recursive: true });
 
-  const outputPath = resolveOutputPath(projectName, metricsHome);
-  const manifestPath = resolveManifestPath(projectName, metricsHome);
+  const outputPath = resolveOutputPath(projectName, metricsHome, source);
+  const manifestPath = resolveManifestPath(projectName, metricsHome, source);
   const tmpPath = outputPath + '.tmp';
 
   const content = events.length > 0

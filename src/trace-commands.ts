@@ -1,4 +1,4 @@
-import type { Command } from 'commander';
+import { Command, Option } from 'commander';
 import * as fs from 'fs';
 import * as path from 'path';
 import { separator, header, formatField, formatStatus, colors } from './format.js';
@@ -6,6 +6,8 @@ import { separator, header, formatField, formatStatus, colors } from './format.j
 export function registerTraceCommands(program: Command): void {
   program
     .command('extract')
+    .addOption(new Option('--source <source>', 'session source').choices(['claude', 'codex']).default('claude'))
+    .option('--input <path>', 'Codex rollout JSONL file or sessions directory')
     .description('Extract orientation events from the Claude Code corpus')
     .requiredOption('--project <name>', 'project name (e.g. synio)')
     .requiredOption('--project-root <path>', 'absolute path to the project root')
@@ -15,9 +17,12 @@ export function registerTraceCommands(program: Command): void {
     .option('--dry-run', 'count events without writing output')
     .option('--force-rewrite', 'overwrite output even if version differs')
     .option('--include-worktrees', 'include events from git worktrees sharing the same corpus slug')
+    .option('--include-subagents', 'include eligible nested Claude subagent records (orientation_event_v4)')
     .option('--min-events <n>', 'minimum real-event threshold per session (default: 5)', '5')
     .action((opts: {
       project: string;
+      source: string;
+      input?: string;
       projectRoot: string;
       phase: string;
       since?: string;
@@ -25,6 +30,7 @@ export function registerTraceCommands(program: Command): void {
       dryRun?: boolean;
       forceRewrite?: boolean;
       includeWorktrees?: boolean;
+      includeSubagents?: boolean;
       minEvents: string;
     }) => {
       if (opts.phase !== 'baseline' && opts.phase !== 'treatment') {
@@ -38,14 +44,23 @@ export function registerTraceCommands(program: Command): void {
         process.exit(1);
       }
 
-      const {
-        extract: runExtract,
-      } = require('./corpus/index.js') as typeof import('./corpus/index.js');
+      if (opts.input && opts.source !== 'codex') {
+        process.stderr.write('Error: extract --input requires --source codex\n');
+        process.exit(1);
+      }
+      if (opts.includeSubagents && opts.source === 'codex') {
+        process.stderr.write('Error: --include-subagents currently requires --source claude\n');
+        process.exit(1);
+      }
+      const runExtract = opts.source === 'codex'
+        ? (require('./corpus/codex-extractor.js') as typeof import('./corpus/codex-extractor.js')).extractCodex
+        : (require('./corpus/index.js') as typeof import('./corpus/index.js')).extract;
 
       let report: ReturnType<typeof runExtract>;
       try {
         report = runExtract({
           projectName: opts.project,
+          ...(opts.source === 'codex' ? { inputPath: opts.input } : {}),
           projectRoot: rootPath,
           phase: opts.phase as 'baseline' | 'treatment',
           since: opts.since,
@@ -53,6 +68,7 @@ export function registerTraceCommands(program: Command): void {
           dryRun: opts.dryRun ?? false,
           forceRewrite: opts.forceRewrite ?? false,
           includeWorktrees: opts.includeWorktrees ?? false,
+          includeSubagents: opts.includeSubagents ?? false,
           minEventsThreshold: Math.max(1, parseInt(opts.minEvents, 10) || 5),
         });
       } catch (err) {
@@ -112,6 +128,24 @@ export function registerTraceCommands(program: Command): void {
         }
       }
 
+      if (report.codexInput) {
+        lines.push('');
+        lines.push('  ' + header('CODEX INPUT COVERAGE'));
+        for (const [name, count] of Object.entries(report.codexInput)) {
+          lines.push('  ' + formatField(name, count));
+        }
+      }
+
+      if (report.nested) {
+        lines.push('');
+        lines.push('  ' + header('Nested (subagents)'));
+        lines.push('  ' + formatField('nested_seen', report.nested.nestedSeen));
+        lines.push('  ' + formatField('nested_included', report.nested.nestedIncluded));
+        lines.push('  ' + formatField('orphan_nested', report.nested.orphanNested));
+        lines.push('  ' + formatField('parent_ineligible', report.nested.parentIneligible));
+        lines.push('  ' + formatField('nested nca_ask tool_use', report.nested.nestedNcaAskToolUse));
+      }
+
       if (!opts.dryRun && report.outputPath) {
         lines.push('');
         lines.push('  ' + header('Output'));
@@ -125,6 +159,7 @@ export function registerTraceCommands(program: Command): void {
 
   program
     .command('orientation')
+    .addOption(new Option('--source <source>', 'session source').choices(['claude', 'codex']).default('claude'))
     .description('Compute pre-edit exploration proxy metrics from orientation events')
     .requiredOption('--project <name>', 'project name (e.g. synio)')
     .requiredOption('--phase <phase>', 'experiment phase: baseline or treatment')
@@ -135,6 +170,7 @@ export function registerTraceCommands(program: Command): void {
     .option('--diagnostic-threshold <n>', 'min total tools for a no-write session to count as diagnostic (v1 default, not universal)', '10')
     .action((opts: {
       project: string;
+      source: string;
       phase: string;
       input?: string;
       json?: boolean;
@@ -159,6 +195,7 @@ export function registerTraceCommands(program: Command): void {
         report = runAnalyze({
           project: opts.project,
           phase: opts.phase as 'baseline' | 'treatment',
+          source: opts.source === 'codex' ? 'codex_corpus' : 'claude_corpus',
           inputPath: opts.input,
           diagnosticThreshold,
         });
@@ -179,6 +216,7 @@ export function registerTraceCommands(program: Command): void {
       if (opts.json) {
         const output = {
           dataset_path: report.dataset_path,
+          ...(opts.source === 'codex' ? { source: 'codex_corpus', attribution: 'session_cwd' } : {}),
           schema_version: report.schema_version,
           extractor_version: report.extractor_version,
           phase: report.phase,
@@ -332,10 +370,11 @@ export function registerTraceCommands(program: Command): void {
 
   program
     .command('insights')
+    .addOption(new Option('--source <source>', 'session source').choices(['claude', 'codex']).default('claude'))
     .description('Derive dont_build/do/fix recommendations from orientation events (Phase B v1)')
     .requiredOption('--project <name>', 'project name (e.g. synio)')
     .option('--input <path>', 'explicit path to orientation-events.jsonl')
-    .action((opts: { project: string; input?: string }) => {
+    .action((opts: { project: string; source: string; input?: string }) => {
       const {
         loadEventsForInsights,
         computeInsights,
@@ -345,7 +384,7 @@ export function registerTraceCommands(program: Command): void {
 
       let loaded: ReturnType<typeof loadEventsForInsights>;
       try {
-        loaded = loadEventsForInsights(opts.project, undefined, opts.input);
+        loaded = loadEventsForInsights(opts.project, undefined, opts.input, opts.source === 'codex' ? 'codex_corpus' : 'claude_corpus');
       } catch (err) {
         process.stderr.write(`Error: ${(err as Error).message}\n`);
         process.exit(1);
@@ -363,9 +402,11 @@ export function registerTraceCommands(program: Command): void {
         scope,
         methodologyVersion: recommendations[0]?.methodology_version ?? '1',
         vocabularyVersion: recommendations[0]?.vocabulary_version ?? 1,
-      });
+      }) + (opts.source === 'codex'
+        ? '\nCodex observations are scoped to recorded session cwd. Recommendation thresholds were calibrated on the Claude corpus; cross-client calibration is pending.\n'
+        : '');
 
-      const outDir = resolveInsightsDir(opts.project);
+      const outDir = resolveInsightsDir(opts.project, undefined, opts.source === 'codex' ? 'codex_corpus' : 'claude_corpus');
       fs.mkdirSync(outDir, { recursive: true });
       const reportPath = path.join(outDir, 'report.md');
       const recommendationsPath = path.join(outDir, 'recommendations.json');
@@ -374,6 +415,7 @@ export function registerTraceCommands(program: Command): void {
       fs.writeFileSync(recommendationsPath, JSON.stringify(recommendations, null, 2) + '\n', 'utf-8');
       fs.writeFileSync(manifestPath, JSON.stringify({
         project: opts.project,
+        ...(opts.source === 'codex' ? { source: 'codex_corpus', attribution: 'session_cwd', calibration: 'pending' } : {}),
         source_jsonl: loaded.jsonlPath,
         source_schema_version: loaded.manifest.schema_version,
         events_seen: loaded.events.length,
@@ -391,6 +433,9 @@ export function registerTraceCommands(program: Command): void {
         '  ' + formatField('source_schema', loaded.manifest.schema_version),
         '',
       ];
+      if (opts.source === 'codex') {
+        lines.push('  Codex metrics describe session-cwd activity; cross-client recommendation calibration is pending.');
+      }
       for (const rec of recommendations) {
         lines.push(`  ${rec.type.toUpperCase()}  ${rec.target}  (${rec.rule})`);
         lines.push(`    value=${rec.value ?? '—'} threshold=${rec.threshold ?? '—'} evidence_level=${rec.evidence_level}`);

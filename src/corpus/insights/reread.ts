@@ -1,4 +1,5 @@
 import { OrientationEvent } from '../types.js';
+import { isFileReadEvent } from '../tool-kind.js';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_TOP_N_EXCLUDED = 5;
@@ -42,7 +43,7 @@ export function computeRereadRate(events: OrientationEvent[], opts: RereadOption
   const topN = opts.topNExcluded ?? DEFAULT_TOP_N_EXCLUDED;
 
   const reads = events
-    .filter(e => e.event_type === 'post_tool_use' && e.tool_name === 'Read' && typeof e.file_path === 'string')
+    .filter(e => e.event_type === 'post_tool_use' && isFileReadEvent(e) && typeof e.file_path === 'string')
     .map(e => ({ file_path: e.file_path as string, timestamp: e.timestamp, source_session_id: e.source_session_id }))
     .sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0));
 

@@ -1,18 +1,23 @@
 import { NcaAskResultClass, NCA_ASK_RESULT_CLASSIFIER_VERSION } from './nca-ask-result-class.js';
 
 export const SCHEMA_VERSION = 'orientation_event_v3' as const;
+export const SCHEMA_VERSION_V4 = 'orientation_event_v4' as const;
 export const EXTRACTOR_VERSION = '0.1.0' as const;
 
 export type ExperimentPhase = 'baseline' | 'treatment';
 export type EventType = 'session_start' | 'user_prompt_submit' | 'post_tool_use';
 export type CwdFilterMode = 'main-only' | 'include-worktrees';
+export type CorpusSource = 'claude_corpus' | 'codex_corpus';
+export type ToolKind = 'read' | 'write' | 'shell';
+export type ToolStatus = 'completed' | 'failed' | 'unknown';
 
 export interface OrientationEvent {
   event_id: string;
-  schema_version: typeof SCHEMA_VERSION;
+  schema_version: typeof SCHEMA_VERSION | typeof SCHEMA_VERSION_V4;
   extractor_version: typeof EXTRACTOR_VERSION;
-  source: 'claude_corpus';
+  source: CorpusSource;
   source_session_id: string;
+  parent_session_id?: string;
   source_project: string;
   nca_experiment_phase: ExperimentPhase;
   subagent: boolean;
@@ -26,6 +31,8 @@ export interface OrientationEvent {
   // post_tool_use only
   tool_name?: string;
   file_path?: string | null;
+  tool_kind?: ToolKind;
+  tool_status?: ToolStatus;
   // post_tool_use, mcp__nca__nca_ask only (v3+) — derived from the paired
   // tool_result, never persisted as raw text. See nca-ask-result-class.ts:
   // result_classifier records which ruleset produced result_class so
@@ -43,6 +50,7 @@ export interface RunOptions {
   dryRun?: boolean;
   forceRewrite?: boolean;
   minEventsThreshold?: number;
+  includeSubagents?: boolean;
   includeWorktrees?: boolean;   // default false = main-only (cwd == projectRoot)
   metricsHome?: string; // override output dir for tests (~/.nca/metrics/)
   corpusHome?: string;  // override corpus dir for tests (~/.claude/projects/)
@@ -59,6 +67,23 @@ export interface SubagentReport {
   byIsSidechain: number;
   both: number;
   conflicts: SubagentConflict[];
+  byCodexMetadata?: number;
+}
+
+export interface CodexInputReport {
+  files_seen: number;
+  unreadable_files: number;
+  unrecognized_files: number;
+  malformed_lines: number;
+  unterminated_malformed_lines: number;
+}
+
+export interface NestedReport {
+  nestedSeen: number;       // nested files discovered under <parentId>/subagents/
+  nestedIncluded: number;   // nested files whose parent top-level session is eligible
+  orphanNested: number;     // nested files whose parent top-level file is absent
+  parentIneligible: number; // nested files whose parent exists but fails the v1 filters
+  nestedNcaAskToolUse: number; // nested post_tool_use events with tool mcp__nca__nca_ask
 }
 
 export interface RunReport {
@@ -74,6 +99,8 @@ export interface RunReport {
   subagentReport: SubagentReport;
   cwdFilterMode: CwdFilterMode;
   cwdEventCounts: Record<string, number>;
+  nested?: NestedReport;
+  codexInput?: CodexInputReport;
   outputPath?: string;
   manifestPath?: string;
 }
@@ -97,6 +124,8 @@ export interface Manifest {
   subagent_report: SubagentReport;
   cwd_filter_mode: CwdFilterMode;
   cwd_event_counts: Record<string, number>;
+  nested_report?: NestedReport;
+  codex_input?: CodexInputReport;
   output_path: string;
   output_sha256: string | null;
   generated_at: string;  // extraction run timestamp (volatile; was derived_at in events pre-0.1.1)
