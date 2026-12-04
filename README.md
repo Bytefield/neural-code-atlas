@@ -46,9 +46,10 @@ Its compiler gets code symbols through NCA's API and document data through its
 own adapter. Task files, note tables and document-to-code links retain their
 existing locations. Legacy Brief JSON retains zero-based lines for compatibility.
 
-Document scanning and related-document commands remain available as
-`nca vault`, `nca related` and `nca docs audit`. Moving those commands and
-migrating document storage are follow-up work.
+Brief also exposes `atlas-brief vault scan/search/get`, `atlas-brief related`
+and `atlas-brief docs audit`. They share registration with the corresponding
+`nca vault`, `nca related` and `nca docs audit` commands. Document storage
+migration remains a separate decision.
 
 ## Atlas Trace
 
@@ -58,18 +59,47 @@ atlas-trace orientation --project myapp --phase baseline
 atlas-trace insights --project myapp
 ```
 
-Trace shares command registration with `nca corpus`. It reads recorded
-Claude Code sessions and derived events, and works independently of the code
-index. Output formats, heuristics and the existing metrics directory are
-preserved. Codex transcript ingestion is future work.
+Trace shares command registration with `nca corpus` and works independently
+of the code index. The default source is Claude. Use `--source codex` to extract
+timestamped rollout records from Codex's sessions directory:
+
+```bash
+atlas-trace extract --source codex --input /path/to/rollout.jsonl --project myapp --project-root /path/to/myapp --phase baseline
+atlas-trace orientation --source codex --project myapp --phase baseline --json
+atlas-trace insights --source codex --project myapp
+```
+
+Codex events and reports live under `~/.nca/metrics/<project>/codex/`.
+Claude output paths and schemas are preserved, including opt-in nested subagent
+extraction with `--include-subagents` and orientation_event_v4. That flag
+currently applies to the Claude source.
+
+Codex ingestion keeps recorded timestamps, session identities, prompt hashes and
+tool metadata. Native completed operations take precedence over their wrapper
+calls. Failed or unknown writes do not establish a completed edit. Input coverage
+counts identify unreadable, unrecognized and malformed records. Bare
+`codex exec --json` streams require their associated rollout for timestamps
+and cwd metadata.
+
+Metrics describe activity in the recorded session cwd. A tool can target files
+outside that cwd, so repository-level edit attribution requires separate file
+evidence. Codex's recommendation thresholds await cross-client calibration.
 
 The insights engine has been validated against one real corpus of 93 sessions,
 where it reproduced three previously derived decisions. Cross-user and
 cross-codebase validation is pending. Recommendations retain their evidence,
 rule thresholds and categorical confidence in the output.
 
-The older AIR approval and intent record remains available through
-`nca impact --air`. Its relationship to Trace is an open product decision.
+## AIR impact export
+
+`nca impact --air` owns the AIR v0.0.1 export of a code-impact report. Its task
+label comes from Git or the local-change label, and its timestamp records report
+generation. The exporter emits empty session references and unknown approval
+fields. A human-reviewed record can attach independent approval evidence.
+
+Atlas Trace analyzes recorded session events. AIR can be cited as complementary
+impact evidence in a review. Its export and versioned CLI contract remain with
+NCA's impact reporting; importing AIR into Trace is future work.
 
 ## Install
 
