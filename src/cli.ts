@@ -40,7 +40,7 @@ program
 program
   .command('mcp')
   .description('Run MCP server (stdio JSON-RPC) for Claude Code integration')
-  .option('--fresh-code', 'refresh the requested Git worktree before returning compact code matches')
+  .option('--fresh-code', 'search live source with rg and refresh only matched files for bounded context')
   .action(() => {
     require('./mcp.js');
   });
