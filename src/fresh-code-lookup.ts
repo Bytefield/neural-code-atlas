@@ -10,7 +10,8 @@ const MAX_RESPONSE_BYTES = 12_000;
 const RESPONSE_ENVELOPE_RESERVE_BYTES = 256;
 const MAX_SOURCE_BYTES = 1024 * 1024;
 const MAX_RG_OUTPUT_BYTES = 2 * 1024 * 1024;
-const MAX_RG_TIME_MS = 2500;
+const MAX_RG_TIME_MS = 10_000;
+const MAX_GIT_IGNORE_TIME_MS = 2500;
 const MAX_LINES_PER_FILE = 12;
 const EXCERPT_LINES = 12;
 const EXCERPT_LINE_CHARS = 160;
@@ -183,8 +184,9 @@ function runRg(root: string, policy: SourcePolicy, args: string[]): { stdout: st
     '*[._-]' + SENSITIVE_NAMES, GENERATED_NAMES + '.*', '*.' + GENERATED_NAMES + '.*',
   ];
   // An inclusive --glob can override Git ignore rules. A type filter keeps those rules in force.
+  // Sort candidates in JavaScript so rg can traverse the worktree in parallel.
   const process = spawnSync('rg', [
-    '--no-config', '--no-follow', '--no-require-git', '--sort=path', '--glob-case-insensitive',
+    '--no-config', '--no-follow', '--no-require-git', '--glob-case-insensitive',
     ...extensionGlobs.flatMap(glob => ['--type-add', 'nca:' + glob]), '--type=nca',
     ...exclusions.flatMap(glob => ['--glob', '!' + glob]),
     '--max-filesize=' + policy.maxBytes, ...args, '.',
@@ -211,7 +213,7 @@ function gitIgnoredPaths(root: string, candidates: Candidate[]): Set<string> | n
     input,
     encoding: 'utf8',
     maxBuffer: MAX_RG_OUTPUT_BYTES,
-    timeout: MAX_RG_TIME_MS,
+    timeout: MAX_GIT_IGNORE_TIME_MS,
     windowsHide: true,
   });
   if (git.error || (git.status !== 0 && git.status !== 1)) return null;
