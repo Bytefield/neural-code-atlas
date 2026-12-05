@@ -25,8 +25,19 @@ Fresh lookups verify file hashes even when timestamps match. Unchanged hashes
 skip parsing.
 
 For Codex, start `nca mcp --fresh-code`. Its `find_code` tool accepts the
-absolute current worktree root and a symbol or path query. Each lookup refreshes
-that worktree's `.nca/codex.db` before returning relative source paths. Existing
+absolute current worktree root and a symbol, path fragment or literal text query.
+Each lookup refreshes
+that worktree's `.nca/codex.db` before returning relative source paths and bounded
+excerpts read from the current source. Structural misses fall back to literal,
+case-insensitive text search over eligible scanned source files. This includes
+configuration values in source files without requiring a parsed symbol.
+
+Fresh lookup results preserve `nodes[].name`, `file` and one-based `line`, and
+add match provenance, excerpt spans, search scope and truncation metadata. The
+response has fixed match, excerpt and serialized-size limits. An empty result
+describes that search scope; it does not establish absence from the entire
+repository. Inspect further source or use `rg` for unsupported files, incomplete
+results and complete caller searches. Existing
 `.nca/nca.db` data remains available through the legacy commands.
 
 For a separate remote-main snapshot, run `bash .git-hooks/sync-main-index` with

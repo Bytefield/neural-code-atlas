@@ -20,7 +20,8 @@ import { listProjects } from './registry.js';
 import { ContextExpander } from './context.js';
 import { FlowDetector } from './flow.js';
 import { Evolver } from './evolve.js';
-import { refreshCodeIndex, searchCode } from './code-index.js';
+import { refreshCodeIndex } from './code-index.js';
+import { lookupFreshCode } from './fresh-code-lookup.js';
 
 const PROTOCOL_VERSION = '2024-11-05';
 const { version: PKG_VERSION } = require('../package.json') as { version: string };
@@ -28,12 +29,12 @@ const SERVER_INFO = { name: 'nca', version: PKG_VERSION };
 const freshCode = process.argv.includes('--fresh-code');
 const freshCodeTool = {
   name: 'find_code',
-  description: 'Refresh the index for the current Git worktree and return compact source locations. Use before broad source search. Verify hits against source and use rg on misses or errors.',
+  description: 'Refresh the current Git worktree and find code with bounded current-source excerpts. Tries symbols and paths, then literal source-text fallback on a miss. Results describe search scope and limits; inspect further source or use rg when needed for completeness.',
   inputSchema: {
     type: 'object',
     properties: {
       worktree: { type: 'string', description: 'Absolute path to the Git worktree you are working in.' },
-      query: { type: 'string', description: 'Symbol name or file path fragment.' },
+      query: { type: 'string', description: 'Symbol name, file path fragment or literal source text.' },
     },
     required: ['worktree', 'query'],
   },
@@ -175,11 +176,7 @@ function findFreshCode(id: number | string | null, args: Record<string, unknown>
   try {
     const result = storage.db.transaction(() => {
       refreshCodeIndex(storage, root);
-      const nodes = searchCode(storage, query, true);
-      return {
-        nodes: nodes.map(({ name, file, line }) => ({ name, file: path.relative(root, file).split(path.sep).join('/'), line })),
-        skippedFiles: storage.getUnindexedFiles().length,
-      };
+      return lookupFreshCode(storage, root, query);
     }).immediate();
     respond(id, toolText(JSON.stringify(result)));
   } finally {
