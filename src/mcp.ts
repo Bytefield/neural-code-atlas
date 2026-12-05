@@ -20,7 +20,6 @@ import { listProjects } from './registry.js';
 import { ContextExpander } from './context.js';
 import { FlowDetector } from './flow.js';
 import { Evolver } from './evolve.js';
-import { refreshCodeIndex } from './code-index.js';
 import { lookupFreshCode } from './fresh-code-lookup.js';
 
 const PROTOCOL_VERSION = '2024-11-05';
@@ -29,7 +28,7 @@ const SERVER_INFO = { name: 'nca', version: PKG_VERSION };
 const freshCode = process.argv.includes('--fresh-code');
 const freshCodeTool = {
   name: 'find_code',
-  description: 'Refresh the current Git worktree and find code with bounded current-source excerpts. Tries symbols and paths, then literal source-text fallback on a miss. Results describe search scope and limits; inspect further source or use rg when needed for completeness.',
+  description: 'Search current worktree source with rg and return bounded excerpts with selectively refreshed structural context. Verifies at most five candidate files and persists updates only for returned files. Results describe scope, limits and refresh counters; reference completeness is not guaranteed.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -174,10 +173,7 @@ function findFreshCode(id: number | string | null, args: Record<string, unknown>
   }
   const storage = new Storage(path.join(root, '.nca', 'codex.db'));
   try {
-    const result = storage.db.transaction(() => {
-      refreshCodeIndex(storage, root);
-      return lookupFreshCode(storage, root, query);
-    }).immediate();
+    const result = lookupFreshCode(storage, root, query);
     respond(id, toolText(JSON.stringify(result)));
   } finally {
     storage.close();

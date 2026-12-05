@@ -35,7 +35,8 @@ module.exports = (test, assert) => {
         return JSON.parse(text);
       }
       const first = lookup();
-      assert(first.searchKind === 'text', 'Expected automatic source-text fallback');
+      assert(first.searchKind === 'source', 'Expected live rg source search');
+      assert(first.contentVerified === 1 && first.filesRefreshed <= 1, 'Expected only the matched source file to be verified');
       assert(first.nodes.some(n => n.file === 'settings.ts' && n.line === 1 && n.excerpt.text.includes('first-value')), 'Missing current-source excerpt');
       assert(typeof first.skippedFiles === 'number', 'Legacy skippedFiles field missing');
       const before = fs.statSync(source);
@@ -44,6 +45,8 @@ module.exports = (test, assert) => {
       const edited = lookup();
       assert(edited.nodes.some(n => n.excerpt.text.includes('newer-value')), 'Fresh MCP returned an old excerpt after same-mtime edit');
       assert(!JSON.stringify(edited.nodes).includes('first-value'), 'Old source survived the edit');
+      const warm = lookup();
+      assert(warm.parsed === 0 && warm.contentVerified === 1, 'Warm lookup must reuse unchanged structural data after verifying matched content');
       const longLine = '// ' + '\\'.repeat(250) + 'SAMPLE_CONNECTION_URL' + '"'.repeat(250) + '\n';
       for (let index = 0; index < 8; index++) {
         fs.writeFileSync(path.join(root, `long-${index}.ts`), longLine.repeat(24));

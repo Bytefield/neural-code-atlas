@@ -18,22 +18,28 @@ lookup returns matching source locations with one-based lines, without graph
 expansion or usage tracking. Verify matches against the source and use `rg` for
 misses and skipped files.
 
-The shared code API in `src/code-index.ts` owns incremental refresh and compact
-lookup. Code-only CLI scan and lookup and the fresh MCP tool use this API. Each
-worktree has its own index. Refresh failures roll back partial index writes.
-Fresh lookups verify file hashes even when timestamps match. Unchanged hashes
-skip parsing.
+The shared code API in `src/code-index.ts` owns CLI incremental refresh and
+compact lookup. Each worktree has its own index. Refresh failures roll back
+partial index writes.
 
 For Codex, start `nca mcp --fresh-code`. Its `find_code` tool accepts the
 absolute current worktree root and a symbol, path fragment or literal text query.
-Each lookup refreshes
-that worktree's `.nca/codex.db` before returning relative source paths and bounded
-excerpts read from the current source. Structural misses fall back to literal,
-case-insensitive text search over eligible scanned source files. This includes
-configuration values in source files without requiring a parsed symbol.
+The tool searches current source with `rg` before consulting structural data.
+It verifies at most five candidate files, using content hashes even when
+timestamps match, and persists updates in `.nca/codex.db` only for returned files.
+A candidate discarded for response size may have been verified or parsed.
+Unchanged content reuses its parsed
+structure. There is no full-worktree refresh or global dependency relink for a
+lookup. `rg` must be available on PATH in the MCP server's environment.
+
+Results contain relative source paths and bounded excerpts from current source,
+including plain configuration values. File-path queries can find source without
+symbols. Changed, new, renamed and deleted files are discovered through the live
+search rather than a stale global symbol inventory. Selective updates do not
+attest completeness of the worktree index or dependency graph.
 
 Fresh lookup results preserve `nodes[].name`, `file` and one-based `line`, and
-add match provenance, excerpt spans, search scope and truncation metadata. The
+add match provenance, excerpt spans, refresh counters, scope and truncation metadata. The
 response has fixed match, excerpt and serialized-size limits. An empty result
 describes that search scope; it does not establish absence from the entire
 repository. Inspect further source or use `rg` for unsupported files, incomplete
